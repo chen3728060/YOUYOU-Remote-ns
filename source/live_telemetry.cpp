@@ -215,7 +215,7 @@ void LiveTelemetry::publish(const StreamStatsSnapshot &s,bool vsync,bool nv12,do
             {"udp_rx_errno",udpReceiveError},{"udp_tx_errno",udpSendError}});
         groups[1]=base("network");
         groups[1].update(Json{
-            {"rtt_ms",s.rttMs},{"jitter_ms",r(s.video.jitterMs)},{"initial_gap_pct",r(s.video.initialGapPercent)},
+            {"rtt_ms",s.rttMs},{"ice_rtt_ms",s.iceRttMs},{"jitter_ms",r(s.video.jitterMs)},{"initial_gap_pct",r(s.video.initialGapPercent)},
             {"packets",s.video.packets},{"lost",s.video.initialGapPackets}, // Legacy schema key for initial gaps.
             {"accepted",s.receiverAccepted},{"rx_drop",s.receiverDropped},{"wait_idr",s.receiverWaitingIdr},
             {"idr_ff",s.receiverFastForwards},{"wait_recent",s.receiverRecentWaitMs},{"wait_max",s.receiverMaxWaitMs},

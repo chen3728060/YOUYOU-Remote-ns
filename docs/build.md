@@ -46,7 +46,7 @@ Windows 可在设置 DEVKITPRO 后使用 `scripts/build.ps1 -Apk <本地APK路�
 
 ## 依赖复现
 
-fetch_deps.py 校验锁定归档哈希。patch_deps.py 对照 manifest 先校验全部源文件，再应用35份覆盖文件；再次运行应应用0份。覆盖文件保留原许可证，能复现当前开发依赖的源文件，详见 dependency-overrides.md。
+`fetch_deps.py` 校验锁定归档哈希。`patch_deps.py` 按清单校验全部源文件后再应用覆盖。重复运行应应用 0 份。覆盖文件保留原许可证，构建方式见 `dependency-overrides.md`。
 
 本版整合验证见 [检阅记录](reviews/v0.4beta-integration.md)，新环境构建与整合版真机回归仍需核验。
 

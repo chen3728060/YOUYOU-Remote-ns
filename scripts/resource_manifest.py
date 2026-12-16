@@ -30,6 +30,8 @@ LICENSES = [
 ]
 ICON = "assets/youyou-icon.jpg"
 EXPECTED_UI = set(PRIVATE_UI) | set(OWN_UI)
+UI_SIZES = {name: (64, 64) for name in EXPECTED_UI}
+UI_SIZES['gamepad.rgba'] = (420, 300)
 
 
 def sha256(path):
@@ -53,6 +55,8 @@ def verify(mode, root, asset_dir=None, romfs_dir=None):
             for name in PRIVATE_UI:
                 if not (asset_dir / name).is_file():
                     errors.append(f"missing private UI: {name}")
+                elif (asset_dir / name).stat().st_size != UI_SIZES[name][0] * UI_SIZES[name][1] * 4:
+                    errors.append(f"wrong private UI dimensions: {name}")
     for name in FONTS:
         if not (root / "assets/fonts" / name).is_file():
             errors.append(f"missing font: assets/fonts/{name}")
@@ -67,6 +71,8 @@ def verify(mode, root, asset_dir=None, romfs_dir=None):
     for name in OWN_UI:
         if not (root / "assets" / name).is_file():
             errors.append(f"missing own UI: assets/{name}")
+        elif (root / "assets" / name).stat().st_size != UI_SIZES[name][0] * UI_SIZES[name][1] * 4:
+            errors.append(f"wrong own UI dimensions: {name}")
     if romfs_dir is not None:
         ui = romfs_dir / "ui-tv"
         expected = EXPECTED_UI if mode == "FULL" else set(OWN_UI)
@@ -87,6 +93,8 @@ def verify(mode, root, asset_dir=None, romfs_dir=None):
             else:
                 source = root / "assets" / name
             packed = ui / name
+            if packed.is_file() and packed.stat().st_size != UI_SIZES[name][0] * UI_SIZES[name][1] * 4:
+                errors.append(f"wrong packed UI dimensions: {name}")
             if source.is_file() and packed.is_file() and sha256(source) != sha256(packed):
                 errors.append(f"packed UI hash mismatch: {name}")
         fonts_dir = romfs_dir / "fonts"
@@ -116,6 +124,7 @@ def controlled_files(root):
     for pattern in ("CMakeLists.txt", "source/*.cpp", "source/*.c", "source/*.inc", "include/**/*.hpp",
                     "include/**/*.h", "shaders/*", "assets/fonts/*", "licenses/*",
                     "scripts/resource_manifest.py", "scripts/fix_nacp_title.py",
+                    "scripts/extract_ui_assets.py", "scripts/ui-assets-requirements.txt",
                     "cmake/**/*.cmake", "cmake/webrtc-rbe/*", "scripts/fetch_rbe_sources.py",
                     "scripts/dependency-overrides/**/*"):
         for p in sorted(root.glob(pattern)):

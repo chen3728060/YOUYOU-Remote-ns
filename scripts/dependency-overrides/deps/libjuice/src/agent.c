@@ -749,7 +749,12 @@ juice_state_t agent_get_state(juice_agent_t *agent) {
 }
 
 int agent_get_selected_candidate_pair(juice_agent_t *agent, ice_candidate_t *local,
-                                      ice_candidate_t *remote) {
+                                      ice_candidate_t *remote, int *rtt_ms,
+                                      int *rtt_valid_for_ms) {
+	if (rtt_ms)
+		*rtt_ms = -1;
+	if (rtt_valid_for_ms)
+		*rtt_valid_for_ms = 0;
 	conn_lock(agent);
 	ice_candidate_pair_t *pair = agent->selected_pair;
 	if (!pair) {
@@ -761,6 +766,18 @@ int agent_get_selected_candidate_pair(juice_agent_t *agent, ice_candidate_t *loc
 		*local = pair->local ? *pair->local : agent->local.candidates[0];
 	if (remote)
 		*remote = *pair->remote;
+
+	if (rtt_ms && (agent->state == JUICE_STATE_CONNECTED || agent->state == JUICE_STATE_COMPLETED)) {
+		const agent_stun_entry_t *entry = atomic_load(&agent->selected_entry);
+		if (entry && entry->pair == pair && entry->check_rtt.measured) {
+			timediff_t age = current_timestamp() - entry->check_rtt.received_at;
+			if (age >= 0 && age <= ICE_RTT_MAX_AGE) {
+				*rtt_ms = entry->check_rtt.milliseconds;
+				if (rtt_valid_for_ms)
+					*rtt_valid_for_ms = ICE_RTT_MAX_AGE - (int)age;
+			}
+		}
+	}
 
 	conn_unlock(agent);
 	return 0;
@@ -846,6 +863,15 @@ int agent_input(juice_agent_t *agent, char *buf, size_t len, const addr_record_t
 	return -1;
 }
 
+static int agent_send_binding_request(juice_agent_t *agent, agent_stun_entry_t *entry) {
+	const bool check = entry->type == AGENT_STUN_ENTRY_TYPE_CHECK;
+	const timestamp_t sent_at = check ? current_timestamp() : 0;
+	const int result = agent_send_stun_binding(agent, entry, STUN_CLASS_REQUEST, 0, NULL, NULL);
+	if (check)
+		agent_check_rtt_sent(&entry->check_rtt, entry->transaction_id, sent_at, result >= 0);
+	return result;
+}
+
 int agent_bookkeeping(juice_agent_t *agent, timestamp_t *next_timestamp) {
 	JLOG_VERBOSE("Bookkeeping...");
 
@@ -885,7 +911,7 @@ int agent_bookkeeping(juice_agent_t *agent, timestamp_t *next_timestamp) {
 					break;
 
 				default:
-					ret = agent_send_stun_binding(agent, entry, STUN_CLASS_REQUEST, 0, NULL, NULL);
+					ret = agent_send_binding_request(agent, entry);
 					break;
 				}
 
@@ -978,7 +1004,7 @@ int agent_bookkeeping(juice_agent_t *agent, timestamp_t *next_timestamp) {
 				// (i.e., to keep NAT bindings alive). Because of that, dedicated keepalives (e.g.,
 				// STUN Binding Indications) are not sent on candidate pairs where consent requests
 				// are sent, in accordance with Section 20.2.3 of [RFC5245].
-				ret = agent_send_stun_binding(agent, entry, STUN_CLASS_REQUEST, 0, NULL, NULL);
+				ret = agent_send_binding_request(agent, entry);
 #endif
 				break;
 			}
@@ -1462,6 +1488,8 @@ int agent_process_stun_binding(juice_agent_t *agent, const stun_message_t *msg,
 		break;
 	}
 	case STUN_CLASS_RESP_SUCCESS: {
+		const timestamp_t received_at = entry->type == AGENT_STUN_ENTRY_TYPE_CHECK
+		                                    ? current_timestamp() : 0;
 		JLOG_DEBUG("Received STUN Binding success response from %s",
 		           entry->type == AGENT_STUN_ENTRY_TYPE_CHECK ? "peer" : "server");
 
@@ -1526,6 +1554,12 @@ int agent_process_stun_binding(juice_agent_t *agent, const stun_message_t *msg,
 			if (!pair->local && msg->mapped.len)
 				pair->local = ice_find_candidate_from_addr(&agent->local, &msg->mapped,
 				                                           ICE_CANDIDATE_TYPE_UNKNOWN);
+
+			// Bind the sample to this check's peer and local relay allocation, including after nomination.
+			if (addr_record_is_equal(src, &entry->record, true) &&
+			    (entry->relay_entry ? relayed && addr_record_is_equal(relayed, &entry->relay_entry->relayed, true)
+			                        : !relayed))
+				agent_check_rtt_received(&entry->check_rtt, msg->transaction_id, received_at);
 
 			// Update consent timestamp
 			pair->consent_expiry = current_timestamp() + CONSENT_TIMEOUT;

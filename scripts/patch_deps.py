@@ -40,7 +40,8 @@ def main():
         current = digest(canonical(target)) if target.is_file() else None
         if current == entry['sha256']:
             continue
-        if current != entry['upstream_sha256']:
+        accepted = [entry['upstream_sha256'], *entry.get('previous_sha256', [])]
+        if current not in accepted:
             raise RuntimeError('Unexpected dependency edits; refusing overwrite: ' + entry['path'])
         pending.append((target, data))
     for target, data in pending:

@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 // RFC 8445: Agents MUST NOT use an RTO value smaller than 500 ms.
 #define MIN_STUN_RETRANSMISSION_TIMEOUT 500 // msecs
@@ -50,6 +51,7 @@
 // period between checks to less than 4 seconds.
 #define MIN_CONSENT_CHECK_PERIOD 4000 // msecs
 #define MAX_CONSENT_CHECK_PERIOD 6000 // msecs
+#define ICE_RTT_MAX_AGE 15000 // msecs
 
 // Nomination timeout for the controlling agent to settle for the selected pair
 #define NOMINATION_TIMEOUT 2000
@@ -102,6 +104,40 @@ typedef struct agent_turn_state {
 	const char *password;
 } agent_turn_state_t;
 
+typedef struct agent_check_rtt {
+	uint8_t transaction_id[STUN_TRANSACTION_ID_SIZE];
+	timestamp_t sent_at;
+	timestamp_t received_at;
+	int milliseconds;
+	bool attempted;
+	bool pending;
+	bool measured;
+} agent_check_rtt_t;
+
+static inline void agent_check_rtt_sent(agent_check_rtt_t *sample, const uint8_t *transaction_id,
+                                        timestamp_t now, bool sent) {
+	bool repeated = sample->attempted &&
+	                memcmp(sample->transaction_id, transaction_id, STUN_TRANSACTION_ID_SIZE) == 0;
+	memcpy(sample->transaction_id, transaction_id, STUN_TRANSACTION_ID_SIZE);
+	sample->attempted = true;
+	sample->pending = sent && !repeated;
+	sample->sent_at = now;
+}
+
+static inline void agent_check_rtt_received(agent_check_rtt_t *sample, const uint8_t *transaction_id,
+                                            timestamp_t now) {
+	if (!sample->pending ||
+	    memcmp(sample->transaction_id, transaction_id, STUN_TRANSACTION_ID_SIZE) != 0)
+		return;
+	sample->pending = false;
+	timediff_t elapsed = now - sample->sent_at;
+	if (elapsed < 0 || elapsed > ICE_RTT_MAX_AGE)
+		return;
+	sample->received_at = now;
+	sample->milliseconds = (int)elapsed;
+	sample->measured = true;
+}
+
 typedef struct agent_stun_entry {
 	agent_stun_entry_type_t type;
 	agent_stun_entry_state_t state;
@@ -114,6 +150,7 @@ typedef struct agent_stun_entry {
 	timediff_t retransmission_timeout;
 	int retransmissions;
 	bool transaction_id_expired;
+	agent_check_rtt_t check_rtt;
 
 	// TURN
 	agent_turn_state_t *turn;
@@ -176,7 +213,8 @@ int agent_channel_send(juice_agent_t *agent, agent_stun_entry_t *entry, const ad
                        const char *data, size_t size, int ds);
 juice_state_t agent_get_state(juice_agent_t *agent);
 int agent_get_selected_candidate_pair(juice_agent_t *agent, ice_candidate_t *local,
-                                      ice_candidate_t *remote);
+                                      ice_candidate_t *remote, int *rtt_ms,
+                                      int *rtt_valid_for_ms);
 
 int agent_conn_recv(juice_agent_t *agent, char *buf, size_t len, const addr_record_t *src);
 int agent_conn_update(juice_agent_t *agent, timestamp_t *next_timestamp);

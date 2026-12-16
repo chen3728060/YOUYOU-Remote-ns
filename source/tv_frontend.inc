@@ -4,7 +4,7 @@ namespace tvui {
 constexpr SDL_Color bg{30,30,33,255}, panel{49,53,60,255}, blue{58,123,252,255},
     label{176,179,184,255}, ink{255,255,255,255};
 enum class Page {Home,Devices,Toolbar,Display,Quality,Picture,Peripherals,Gamepad,
-    Schemes,Guide,More,Network,Safety,Windows,Account,Login,Disconnect,Bitrate=18,Resolution,Codec,Touch,Keyboard,Stats,InputMode,Mouse,Audio,QualityPreset,Playout,Logout,About,WindowsConfirm,AppLaunch,StreamPreview,XboxLayout,DecodeProfile,ScreenProtection,Vibration,ControllerGuide,ControllerLegend};
+    Schemes,Guide,More,Network,Safety,Windows,Account,Login,Disconnect,Bitrate=18,Resolution,Codec,Touch,Keyboard,Stats,InputMode,Mouse,Audio,QualityPreset,Playout,Logout,About,WindowsConfirm,AppLaunch,StreamPreview,XboxLayout,DecodeProfile,ScreenProtection,Vibration,ControllerGuide,ControllerLegend,VibrationPreview};
 struct Frame {Page page; int focus=0;};
 enum class Kind {Button,Menu,Icon,Tile,Shortcut,Tab,Toggle};
 struct Button {SDL_Rect box; std::string title; int action; bool enabled=true; bool chosen=false;std::string value;Kind kind=Kind::Button;};
@@ -262,7 +262,7 @@ void homeHotkeys(SDL_Renderer *r,Fonts &f) {
     aligned(r,f.hint,"按住 L，再按 ＋；两种模式通用",{797,559,376,32},label);
 }
 bool opensPage(int a) {
-    return (a>=10 && a<=14)||(a>=20 && a<=31)||(a>=42 && a<=45)||a==514||(a>=47 && a<=58)||a==70||a==757||a==613||a==617||a==618||a==784||(a>=74 && a<=76);
+    return (a>=10 && a<=14)||(a>=20 && a<=31)||(a>=42 && a<=45)||a==514||(a>=47 && a<=58)||a==70||a==757||a==613||a==617||a==618||(a>=784 && a<=786)||(a>=74 && a<=76);
 }
 void loginHeader(SDL_Renderer *r,Fonts &f) {
     backdrop(r);brand(r,f);

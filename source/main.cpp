@@ -147,6 +147,16 @@ std::string formatMbps(double value) {
     std::snprintf(buffer, sizeof buffer, "%.1f Mbps", value);
     return buffer;
 }
+std::string formatFpsValue(double fps) {
+    if (fps < 0)
+        return "--";
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%.1f", fps);
+    return buffer;
+}
+std::string formatFpsOverlay(double fps, int rttMs) {
+    return formatFpsValue(fps) + "fps / " + (rttMs >= 0 ? std::to_string(rttMs) : "--") + "ms";
+}
 std::string formatPercent(double value) {
     if (value < 0)
         return "—";
@@ -176,7 +186,7 @@ void statsPanel(SDL_Renderer *renderer, TTF_Font *font, const uu::StreamStatsSna
         text(renderer, font, value, lineX + labelWidth, lineY, color, width - labelWidth - 40);
         lineY += 30;
     };
-    std::string network = "RTT " + (s.rttMs >= 0 ? std::to_string(s.rttMs) + " ms" : "—") + "  ·  " +
+    std::string network = "RTT " + (s.iceRttMs >= 0 ? std::to_string(s.iceRttMs) + " ms" : "—") + "  ·  " +
                           s.transport;
     line("网络", network);
     line("本地地址",s.localEndpoint);
@@ -245,9 +255,9 @@ void compactNetworkInfo(SDL_Renderer *renderer,TTF_Font *font,const uu::StreamSt
         const NetworkInfoLayout::Row rows[8]={
             {duration(elapsedSeconds),normal},
             {path,normal},
-            {number(s.presentFps)+" fps",normal},
+            {formatFpsValue(s.presentFps)+" fps",normal},
             {formatMbps(s.video.bitrateMbps),normal},
-            {s.rttMs>=0?std::to_string(s.rttMs)+" ms":std::string("-- ms"),normal},
+            {s.iceRttMs>=0?std::to_string(s.iceRttMs)+" ms":std::string("-- ms"),normal},
             {(s.decodeMs>0?number(s.decodeMs):std::string("--"))+" ms frm",normal},
             {formatPercent(s.video.initialGapPercent)+" 初传缺口",
                 s.video.initialGapPercent>=10?bad:s.video.initialGapPercent>=5?warning:normal},
@@ -274,6 +284,19 @@ void compactNetworkInfo(SDL_Renderer *renderer,TTF_Font *font,const uu::StreamSt
     tvui::rounded(renderer,{panelX,panelY,panelW,panelH},SDL_Color{0,0,0,115},5);
     for(int i=0;i<8;++i)
         text(renderer,font,layout.rows[i].text,panelX+padX,panelY+padY+i*lineHeight,layout.rows[i].color,panelW-padX*2);
+}
+void drawFpsOverlay(SDL_Renderer *renderer, TTF_Font *font, const std::string &value) {
+    const auto *entry = cachedText(renderer, font, value, SDL_Color{255, 255, 255, 255});
+    if (!entry)
+        return;
+    constexpr int padX = 10;
+    const int width = entry->width + 2 * padX;
+    const SDL_Rect box{1280 - 48 - width, 40, width, 30};
+    tvui::rounded(renderer, box, SDL_Color{36, 36, 36, 125}, 5);
+    const SDL_Rect dst{box.x + padX,
+                       box.y + (box.h - entry->inkHeight) / 2 - entry->inkTop,
+                       entry->width, entry->height};
+    uu::display::copy(renderer, entry->texture, nullptr, &dst);
 }
 std::optional<std::string> numericInput(const char *title, const std::string &value, int minimum,
                                         int maximum) {
@@ -684,6 +707,7 @@ int main(int, char **) {
                 Uint32 streamingSince=0;
                 uint64_t presentedFrames=0;
                 double presentFps=-1;
+                std::string fpsOverlayLabel="--fps / --ms";
                 const double counterToUs=1000000.0/SDL_GetPerformanceFrequency();
                 // SDL swap completion is an estimate, not a hardware scanout
                 // timestamp. Only trust a stable observed refresh cadence.
@@ -702,6 +726,17 @@ int main(int, char **) {
                 bool firstVideoSubmitLogged=false;
                 uint64_t lastNewPresentAt=0,presentGapCount=0,presentGapGt17=0,presentGapGt25=0,presentGapGt33=0,presentGapGt50=0;
                 double presentGapSumMs=0,presentGapMaxMs=0;
+                auto resetPresentWindow = [&](Uint32 now) {
+                    presentWindow=now;presentedFrames=0;
+                    leadSumMs=0;leadSamples=0;
+                    cpuUs=uploadUs=presentUs=maxCpuUs=0;renderLoops=uploadCount=slowLoops=0;
+                    presentSkippedFrames=gpuSubmitCalls=sdlPresentCalls=0;
+                    gpuSubmittedFrames=sdlPresentedFrames=0;
+                    slotWaitMaxUs=acquireMaxUs=submitMaxUs=presentImageMaxUs=0;
+                    presentGapCount=presentGapGt17=presentGapGt25=presentGapGt33=presentGapGt50=0;
+                    presentGapSumMs=presentGapMaxMs=0;
+                    syncMaxUs=pollMaxUs=pictureMaxUs=acceptMaxUs=drawMaxUs=presentMaxUs=cpuLedgerMaxUs=0;
+                };
                 uint64_t lastDecoded=0,lastPublished=0,lastSelected=0,lastEmpty=0,lastNoReady=0,lastFuture=0;
                 uint64_t lastSelectedAgeTotal=0,lastSelectedAgeSamples=0;
                 uint64_t lastBreakdownSamples=0,lastDecodeToQueueTotal=0,lastQueueWaitTotal=0,lastStatsEpoch=0;
@@ -730,19 +765,8 @@ int main(int, char **) {
                     float dt = std::min((now - previous) / 1000.f, .05f);
                     previous = now;
                     client.refreshSnapshot(state);
-                    {
-                        bool rumbleAllowed=state.streaming && liveUi.gamepadMode() && !liveUi.captures() &&
-                                           uu::vibration::strength()>0;
-#ifdef __SWITCH__
-                        rumbleAllowed=rumbleAllowed && appletGetFocusState()==AppletFocusState_InFocus;
-                        uu::vibration::tick(uu::monotonicMs(),padGetStyleSet(&pad),rumbleAllowed,0);
-                        uu::vibration::tick(uu::monotonicMs(),padGetStyleSet(&secondPad),rumbleAllowed,1);
-#else
-                        (void)rumbleAllowed;
-#endif
-                        if(vibrationStreaming && !state.streaming)uu::vibration::endSession();
-                        vibrationStreaming=state.streaming;
-                    }
+                    if(vibrationStreaming && !state.streaming)uu::vibration::endSession();
+                    vibrationStreaming=state.streaming;
                     const auto mediaEpoch=media->generation();
                     if(mediaEpoch!=nativeOutputEpoch) {
                         // The media reset is the authoritative session boundary;
@@ -753,14 +777,14 @@ int main(int, char **) {
                         nativeImportFailures=0;nativeFallback=false;nativeOversizeNotice=false;
                         lastVideoFormat=0;lastVideoHardware=false;
                         serial=0;texW=texH=0;presentIdentity.reset();uploadedVideoSerial=0;
-                        previousSwap=0;refreshPeriodMs=0;leadSumMs=0;
-                        irregularSwaps=0;stableSwaps=0;leadSamples=0;refreshPacer.reset();
-                        lastNewPresentAt=0;presentGapCount=0;presentGapGt17=0;presentGapGt25=0;
-                        presentGapGt33=0;presentGapGt50=0;presentGapSumMs=0;presentGapMaxMs=0;
-                        presentSkippedFrames=gpuSubmitCalls=sdlPresentCalls=0;
-                        gpuSubmittedFrames=sdlPresentedFrames=0;
+                        previousSwap=0;refreshPeriodMs=0;
+                        irregularSwaps=0;stableSwaps=0;refreshPacer.reset();
+                        resetPresentWindow(now);
+                        presentFps=-1;fpsOverlayLabel="--fps / --ms";
+                        panelStats.iceRttMs=-1;
+                        panelStatsAt=0;networkInfoLayout.valid=false;
+                        lastNewPresentAt=0;
                         firstVideoSubmitLogged=false;
-                        slotWaitMaxUs=acquireMaxUs=submitMaxUs=presentImageMaxUs=0;
                         uu::display::resetVideo();
                         if(video) {uu::display::destroyTexture(video);video=nullptr;}
                         lastDecoded=lastPublished=lastSelected=lastEmpty=lastNoReady=lastFuture=0;
@@ -943,6 +967,17 @@ int main(int, char **) {
                         }
                         c.exit=false;
                     }
+#ifdef __SWITCH__
+                    const bool vibrationFocused = !c.exit && !c.disconnect &&
+                        appletGetFocusState() == AppletFocusState_InFocus;
+                    const bool rumbleAllowed = vibrationFocused && state.streaming &&
+                        liveUi.gamepadMode() && !liveUi.captures();
+                    const auto vibrationNow = uu::monotonicMs();
+                    uu::vibration::tick(vibrationNow, padIsConnected(&pad) ? padGetStyleSet(&pad) : 0,
+                        rumbleAllowed, 0, vibrationFocused && state.authenticated && liveUi.vibrationPreviewOpen());
+                    uu::vibration::tick(vibrationNow, padIsConnected(&secondPad) ? padGetStyleSet(&secondPad) : 0,
+                        rumbleAllowed, 1);
+#endif
                     persistentNetwork=liveUi.networkOverlay;
                     if (c.exit)
                         running = false;
@@ -1282,7 +1317,7 @@ int main(int, char **) {
                             rect(renderer,300,72,900,38,{13,19,25,230});
                             text(renderer,fonts.small,state.videoScaleNotice,314,80,accent,870);
                         }
-                        if (liveUi.active() || persistentNetwork) {
+                        if (liveUi.active() || persistentNetwork || liveUi.fpsOverlay) {
                             const auto now=SDL_GetTicks();
 #ifdef UU_LEAN_STATS
                             constexpr Uint32 panelSampleMs=1000;
@@ -1290,11 +1325,15 @@ int main(int, char **) {
                             constexpr Uint32 panelSampleMs=250;
 #endif
                             if(!panelStatsAt || Uint32(now-panelStatsAt)>=panelSampleMs) {
-                                panelStats=client.streamStats();panelStats.presentFps=presentFps;panelStatsAt=now;
+                                panelStats=client.streamStats();panelStatsAt=now;
+                                fpsOverlayLabel=formatFpsOverlay(presentFps,panelStats.iceRttMs);
                             }
+                            panelStats.presentFps=presentFps;
                             if(persistentNetwork && !liveUi.active())compactNetworkInfo(renderer,fonts.hint,panelStats,
                                 streamingSince?Uint32((now-streamingSince)/1000):0U,panelStatsAt,networkInfoLayout);
                         }
+                        if(liveUi.fpsOverlay && !liveUi.active())
+                            drawFpsOverlay(renderer,fonts.hint,fpsOverlayLabel);
                         if(!liveUi.multitouch() && !liveUi.captures())
                             phoneMouse.draw(renderer,fonts);
                         liveUi.draw(renderer,fonts,state,panelStats);
@@ -1576,6 +1615,8 @@ int main(int, char **) {
                         const auto elapsed=Uint32(presentedAt-presentWindow);
                         if(elapsed>=2000) {
                             presentFps=double(presentedFrames)*1000/elapsed;
+                            fpsOverlayLabel=formatFpsOverlay(presentFps,panelStats.iceRttMs);
+                            networkInfoLayout.valid=false;
                             char timing[640];
 #ifdef UU_LEAN_STATS
                             std::snprintf(timing,sizeof timing,
@@ -1672,28 +1713,14 @@ int main(int, char **) {
                                 (unsigned long long)presentSkippedFrames,unsigned(elapsed));
                             uu::diagnostic(timing);
 #endif
-                            leadSumMs=0;leadSamples=0;
-                            cpuUs=uploadUs=presentUs=maxCpuUs=0;renderLoops=uploadCount=slowLoops=0;
-                            presentSkippedFrames=gpuSubmitCalls=sdlPresentCalls=0;
-                            gpuSubmittedFrames=sdlPresentedFrames=0;
-                            slotWaitMaxUs=acquireMaxUs=submitMaxUs=presentImageMaxUs=0;
-                            presentedFrames=0;presentWindow=presentedAt;
                             // A report boundary is not a new stream. Keep the previous
                             // submission so the next window includes cross-window gaps.
-                            presentGapCount=presentGapGt17=presentGapGt25=presentGapGt33=presentGapGt50=0;
-                            presentGapSumMs=presentGapMaxMs=0;
-                            syncMaxUs=pollMaxUs=pictureMaxUs=acceptMaxUs=drawMaxUs=presentMaxUs=cpuLedgerMaxUs=0;
+                            resetPresentWindow(presentedAt);
                         }
                     } else {
-                        presentWindow=presentedAt;presentedFrames=0;presentFps=-1;
-                        presentSkippedFrames=gpuSubmitCalls=sdlPresentCalls=0;
-                        gpuSubmittedFrames=sdlPresentedFrames=0;
-                        slotWaitMaxUs=acquireMaxUs=submitMaxUs=presentImageMaxUs=0;
-                        leadSumMs=0;leadSamples=0;
-                        cpuUs=uploadUs=presentUs=maxCpuUs=0;renderLoops=uploadCount=slowLoops=0;
-                        lastNewPresentAt=0;presentGapCount=presentGapGt17=presentGapGt25=presentGapGt33=presentGapGt50=0;
-                        presentGapSumMs=presentGapMaxMs=0;
-                        syncMaxUs=pollMaxUs=pictureMaxUs=acceptMaxUs=drawMaxUs=presentMaxUs=cpuLedgerMaxUs=0;
+                        resetPresentWindow(presentedAt);
+                        presentFps=-1;fpsOverlayLabel="--fps / --ms";
+                        lastNewPresentAt=0;
                     }
                 }
                 if (video)

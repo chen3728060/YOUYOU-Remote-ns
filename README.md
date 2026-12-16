@@ -1,16 +1,31 @@
-# YOUYOU远程 · Nintendo Switch
+# UU远程 Switch 增强版 · 0.4.7beta
+
+**[下载 UURemote-ns.nro](https://github.com/chen3728060/YOUYOU-Remote-ns/releases/download/v0.4.7beta/UURemote-ns.nro)** · [预发布说明与 SHA256 校验文件](https://github.com/chen3728060/YOUYOU-Remote-ns/releases/tag/v0.4.7beta)
 
 **在 Nintendo Switch 上远程操作自己的 Windows 电脑。**
 
-基于 C++17 / libnx 的非官方自制客户端，使用 UU 远程账号连接电脑，接收画面和声音，并通过手柄、键鼠映射或触屏进行操作。项目基于 [Antman2023/UURemote-ns](https://github.com/Antman2023/UURemote-ns)，与网易、任天堂无隶属或背书关系。
+基于 C++17 / libnx 的非官方自制客户端，使用 UU 远程账号连接电脑，接收画面和声音，并通过手柄、键鼠映射或触屏进行操作。
+
+感谢 [doke69/YOUYOU-Remote-ns](https://github.com/doke69/YOUYOU-Remote-ns/tree/v0.4beta) 和原始项目 [Antman2023/UURemote-ns](https://github.com/Antman2023/UURemote-ns)。本增强版基于前者的 `v0.4beta`，与网易、任天堂无隶属或背书关系。
 
 ![Platform](https://img.shields.io/badge/platform-Nintendo%20Switch-428580)
-![Version](https://img.shields.io/badge/version-0.4beta-d99a36)
+![Version](https://img.shields.io/badge/version-0.4.7beta-d99a36)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [安装使用](#安装使用) · [按键操作](#按键操作) · [当前限制](#当前限制) · [源码构建](#源码构建) · [文档导航](docs/README.md) · [更新记录](CHANGELOG.md)
 
-> **当前源码版本：0.4beta（内部版本 0.4.0）。** 本版整合 R67 性能优化、TV 反馈适配、两路手柄与外设界面，以及连接、断开、屏幕保护和指针修复。测试 NRO、源码快照、校验值和许可文件见 [0.4beta 预发布](https://github.com/doke69/YOUYOU-Remote-ns/releases/tag/v0.4beta)。完整变化及验证边界见[更新说明](docs/releases/v0.4beta.md)。
+## 相比上游 0.4beta 的更新
+
+- **桌面分辨率**：首次连接和重连时向电脑请求所选分辨率，默认 720p，也可选 540p 或 1080p。实际分辨率以电脑显示设置为准。
+- **帧率浮层**：串流中按 L 和加号键，进入「更多 → 网络信息 → 显示帧率」，即可在右上角查看 FPS 和延迟。默认关闭，设置会保存。
+- **网络延迟**：浮层和网络信息页显示当前 ICE 连接路径的往返时间，缺少有效样本时显示 `--`。详细统计保留 SCTP RTT。
+- **手柄震动**：左右分流，短撞击可补播，停止震动失败后会重试。
+- **震动试听**：从已登录首页或外设菜单测试左右单侧、轻震、重震、爆发和脉冲。
+- **界面**：恢复 19 张菜单图片，配合项目自有的 3 张图片使用。
+- **收包**：采用 A/B 真机对照后选定的批量 UDP 收包方式，复用接收缓冲区，关闭对照测试专用诊断。
+- **新安装默认画质**：720p、60 FPS、H.265，码率上限 12 Mbps。升级沿用已有配置。
+
+**预发布验证范围**：协议、手柄、震动等 9 项离线测试及资源和图标校验通过。0.4.7beta 尚待 Switch 真机回归，包括局域网、公网直连和 TURN 中继。帧率和延迟受设备及网络影响，双玩家与不同手柄适配器的兼容性仍需实测。 详见[构建与真机验收步骤](docs/local-720desk.md)。
 
 ## 功能与验证状态
 
@@ -33,14 +48,14 @@
 | 隐私／息屏重连与自动光标恢复 | 报告场景已由用户复测确认；其他电脑版本与显示环境仍需验证 |
 | 电脑键盘入口 | 已实现快捷键请求，此前测试有未弹出反馈 |
 
-新安装默认配置为 **720p / 60 FPS、H.265、12 Mbps 上限、垂直同步关闭、0 ms 播放缓冲、手柄模式（远程按键按字母）**。本版按下方流程全新安装，首次启动重新登录并配置。档位值表示请求上限，程序不会自动超频。详见[项目状态](docs/project-status.md)与[本版说明](docs/releases/v0.4beta.md)。
+新安装默认配置为 **720p / 60 FPS、H.265、12 Mbps 上限、垂直同步关闭、0 ms 播放缓冲、手柄模式（远程按键按字母）**。档位值表示请求上限，程序不会自动超频。详见[项目状态](docs/project-status.md)与[本版说明](CHANGELOG.md)。
 
 ## 安装使用
 
 准备可运行自制程序的 Switch、安装官方 UU远程并登录的电脑，以及用于扫码的手机。只连接你有权控制的电脑。
 
-1. **0.4beta 请全新安装。** 正常退出旧程序，将需要留存的旧文件夹备份到电脑，然后清空 SD 卡上的 `switch/UURemote-ns/` 文件夹全部内容。不要把旧配置、会话或其他旧文件复制回新目录。
-2. 从 [0.4beta 预发布](https://github.com/doke69/YOUYOU-Remote-ns/releases/tag/v0.4beta) 下载 `UURemote-ns.nro`，或按[源码构建说明](docs/build.md)自行构建。放入清空后的目录，得到 `switch/UURemote-ns/UURemote-ns.nro`。首次启动需重新登录并配置。下载后可用附件 `SHA256SUMS.txt` 核对文件。
+1. 退出程序，备份 SD 卡上的 `switch/UURemote-ns/` 文件夹。从 [0.4.7beta 预发布](https://github.com/chen3728060/YOUYOU-Remote-ns/releases/tag/v0.4.7beta) 下载 `UURemote-ns.nro`，可用附件 `SHA256SUMS.txt` 校验。
+2. **从本分支 0.4.6beta 升级**时只替换 NRO，保留配置和登录缓存。**首次安装或从上游旧版迁移**时新建干净的 `switch/UURemote-ns/` 文件夹，仅放入本次 NRO，重新登录并配置。
 3. 在电脑上打开官方 UU远程，登录并保持在线。
 4. 在 Switch 使用 **完整应用模式**进入 sphaira / hbmenu，例如按住 **R** 启动游戏，再打开 YOUYOU远程；不要以相册小程序模式比较性能。
 5. 使用手机官方 App 扫码确认，或选择短信登录。已有有效会话时程序会尝试恢复登录。

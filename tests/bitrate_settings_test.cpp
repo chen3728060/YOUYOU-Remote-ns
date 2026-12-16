@@ -143,7 +143,7 @@ int main() {
         require(partialState && (partialState->fields&1u) && !(partialState->fields&16u));
         require(partialState->fps==2 && partialState->maxCustomBitrate==0);
         // Explicit resolution/quality/fps contract in the actual ConnectOptions
-        // wire: capture field 4=3 (ChooseType_FOLLOW_REMOTE), field 10=0 (no
+        // wire: capture field 4=4 (ChooseType_RESOLUTION), field 10=0 (no
         // automatic frame-quality mode), field 11=fps; decoder field 2 is the
         // codec capability and fields 3/4 are the selected size.
         for(int fps:{30,60}) for(bool hevc:{false,true}) for(auto size:{std::pair<int,int>{960,540},
@@ -155,8 +155,10 @@ int main() {
             const auto capture=get(initial,3,2).bytes;
             require(get(capture,1,0).value==uint64_t(fps==30?1:2));
             require(get(capture,2,0).value==3);
-            require(get(capture,4,0).value==3);
-            require(!hasKey(capture,6));
+            require(get(capture,4,0).value==4);
+            const auto selected=get(capture,6,2).bytes;
+            require(get(selected,1,0).value==uint64_t(size.first));
+            require(get(selected,2,0).value==uint64_t(size.second));
             const auto local=get(capture,5,2).bytes;
             require(get(local,1,0).value==uint64_t(size.first));
             require(get(local,2,0).value==uint64_t(size.second));

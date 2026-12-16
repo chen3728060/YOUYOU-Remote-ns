@@ -98,7 +98,7 @@ class LiveFrontend {
                 // next save.
                 value["schema_version"]=1;
             }
-            for(const char *key:{"network_overlay","sound","multitouch","auto_lock","remote_mute","restore_sound"})
+            for(const char *key:{"network_overlay","fps_overlay","sound","multitouch","auto_lock","remote_mute","restore_sound"})
                 if(value.contains(key)&&!value[key].is_boolean())return false;
             for(const char *key:{"volume","mouse_speed","touch_mode","scheme","xbox_layout","vibration"})
                 if(value.contains(key)&&!value[key].is_number_integer())return false;
@@ -135,7 +135,7 @@ class LiveFrontend {
         const std::string path=prefsPath,tmp=path+".tmp",backup=path+".previous";
         auto fail=[&](){saveError="设置保存失败；本次仍生效，重启后可能恢复旧设置";return false;};
         try{
-            auto preferences=uu::Json{{"schema_version",1},{"network_overlay",networkOverlay},{"sound",sound},{"volume",volume},{"mouse_speed",mouseSpeed},{"touch_mode",1},{"scheme",scheme},{"xbox_layout",xboxLayout},{"controller_illustrations",controllerIllustrations},{"multitouch",nativeMultitouch},{"vibration",vibration}};
+            auto preferences=uu::Json{{"schema_version",1},{"network_overlay",networkOverlay},{"fps_overlay",fpsOverlay},{"sound",sound},{"volume",volume},{"mouse_speed",mouseSpeed},{"touch_mode",1},{"scheme",scheme},{"xbox_layout",xboxLayout},{"controller_illustrations",controllerIllustrations},{"multitouch",nativeMultitouch},{"vibration",vibration}};
             if(!safetyProfiles.empty())preferences["safety_devices"]=safetyProfiles;
             if(!deviceSelection.recent().empty())preferences["last_device_id"]=deviceSelection.recent();
             const auto data=preferences.dump(2);
@@ -284,6 +284,10 @@ class LiveFrontend {
             if(!vibration)uu::vibration::stop();
             save();return;
         }
+        if(page==Page::VibrationPreview && a>=787 && a<=792){
+            uu::vibration::startPreview(static_cast<uu::vibration::Preview>(a-787),uu::monotonicMs());
+            return;
+        }
         switch(a){
         case 99:case 80:back();break;
         case 10:push(Page::Devices);break;case 11:push(Page::Account);break;
@@ -319,6 +323,11 @@ class LiveFrontend {
         case 618:guideRemote=false;push(Page::ControllerGuide);stack.back().focus=selectedController;break;
         case 906:guideRemote=false;break;case 907:guideRemote=true;break;
         case 784:push(Page::Vibration);break;
+        case 785:push(Page::VibrationPreview);break;
+        case 786:
+            if(stack.size()>1 && stack[stack.size()-2].page==Page::Vibration)back();
+            else {back();push(Page::Vibration);}
+            break;
         case 615:client.command("release");controllerSetupRequested=true;draining=true;break;
         case 600:case 601:draftInputMode=a-600;break;
         case 604:
@@ -355,6 +364,7 @@ class LiveFrontend {
                 client.command("privacy-screen",{{"deviceId",s.activeDeviceId},{"mode",current==selected?1:selected}});
             }
             break;
+        case 758:fpsOverlay=!fpsOverlay;save();break;
         case 759:
             if(s.streaming && s.textChannelReady && !s.cursorCapturePending){
                 client.command("cursor-capture",{{"deviceId",s.activeDeviceId}});
@@ -390,11 +400,13 @@ class LiveFrontend {
     }
 public:
     bool networkOverlay=false;
+    bool fpsOverlay=false;
     bool restoreRemoteSoundOnDisconnect(const uu::Snapshot &s)const{return shouldRestoreRemoteSound(s);}
     explicit LiveFrontend(uu::Client &c,std::shared_ptr<uu::Media> m,SDL_Renderer *r):client(c),media(std::move(m)),renderer(r){
         uu::Json p;
         if(readPrefs(prefsPath,p) || readPrefs(std::string(prefsPath)+".previous",p)){
             networkOverlay=p.value("network_overlay",false);sound=p.value("sound",true);volume=std::clamp(p.value("volume",100),0,100);
+            fpsOverlay=p.value("fps_overlay",false);
             mouseSpeed=std::clamp(p.value("mouse_speed",1),0,3);touchMode=std::clamp(p.value("touch_mode",0),0,1);scheme=std::clamp(p.value("scheme",1),1,2);xboxLayout=std::clamp(p.value("xbox_layout",1),0,1);nativeMultitouch=p.value("multitouch",true);
             vibration=std::clamp(p.value("vibration",uu::vibration::kDefaultStrength),0,100);
             // Old input_mode and gamepad_bindings are intentionally ignored.
@@ -408,6 +420,7 @@ public:
     }
     ~LiveFrontend(){SDL_StopTextInput();}
     bool active()const{return !stack.empty();}
+    bool vibrationPreviewOpen()const{return !draining && active() && stack.back().page==Page::VibrationPreview;}
     bool atHome()const{return !stack.empty() && stack.back().page==Page::Home;}
     bool captures()const{return active()||draining;}
     int mapping()const{return scheme;}
@@ -569,6 +582,9 @@ public:
 
             aligned(r,f.normal,"你的电脑，随时连接",{775,280,420,56},ink);
             aligned(r,f.small,"连接后显示可用应用",{775,348,420,48},label);
+#ifdef __SWITCH__
+            add(775,204,250,52,"震动试听",785);
+#endif
             homeHotkeys(r,f);
             break;
         }
@@ -613,8 +629,24 @@ public:
         case Page::Peripherals:title="外设";row(0,"手柄设备",13);row(1,"Switch 文字输入",55);row(2,"触屏操作",54,true,false,nativeMultitouch?"平板多点触控":"手机鼠标指针");row(3,"鼠标设置",59);row(4,"手柄震动",784,true,false,vibrationName());break;
         case Page::Vibration:title="手柄震动";
             for(int i=0;i<4;++i)row(i,vibrationNames[i],780+i,true,vibration==vibrationLevels[i]);
-            aligned(r,f.small,"仅手柄直连模式生效",{848,490,376,36},label);
-            aligned(r,f.small,"由电脑游戏发出震动；菜单打开时暂停",{848,528,376,60},label);break;
+            row(4,"震动试听",785);
+            aligned(r,f.small,"游戏震动仅在手柄直连模式生效",{848,567,376,48},label);break;
+        case Page::VibrationPreview: {
+            title="震动试听";
+            using Availability=uu::vibration::PreviewAvailability;
+            const auto availability=uu::vibration::previewAvailability();
+            const bool enabled=vibration>0 && availability!=Availability::Unavailable;
+            const bool separate=availability==Availability::Separate;
+            static constexpr const char *effects[]={"左侧","右侧","重震","轻震","爆发","脉冲"};
+            for(int i=0;i<6;++i)
+                add(848+(i%2)*192,176+(i/2)*76,184,64,effects[i],787+i,enabled && (i>=2 || separate));
+            row(3,"调整强度",786,true,false,vibrationName());
+            if(!enabled || !separate){
+                const char *reason=!vibration?"震动已关闭":!enabled?"请连接支持震动的手柄":"当前手柄无法分别测试左右侧";
+                aligned(r,f.small,reason,{848,490,376,48},label);
+            }
+            break;
+        }
         case Page::Gamepad:{
             title="手柄设备";text(r,f.normal,"已连接手柄",90,180,ink);
             for(int i=0;i<2;++i)add(85,235+i*94,510,74,"玩家 "+std::to_string(i+1)+" · "+controllerTitle(i),900+i,true,selectedController==i,"",Kind::Menu);
@@ -736,7 +768,7 @@ public:
              for(int i=0;i<5;++i){aligned(r,f.normal,left[i],{120,185+i*72,200,56},ink);aligned(r,f.small,right[i],{355,185+i*72,800,56},label);}}break;
         case Page::More:
         case Page::Network:title=page==Page::More?"更多 · 网络信息":"网络信息";{
-            aligned(r,f.normal,"网络延迟  "+(stats.rttMs>=0?std::to_string(stats.rttMs)+" ms":"--"),{90,130,700,60},ink);
+            aligned(r,f.normal,"网络延迟  "+(stats.iceRttMs>=0?std::to_string(stats.iceRttMs)+" ms":"--"),{90,130,450,60},ink);
             aligned(r,f.hint,"连接信息",{90,194,510,25},label);aligned(r,f.hint,"播放性能",{660,194,510,25},label);
             const char *names[]={"连接通道","被控端地址","控制端地址","客户端版本","客户端系统","解码耗时","显示帧率","视频码率","初传缺口","连接时间"};
             const std::string values[]={stats.transport,stats.remoteEndpoint,stats.localEndpoint,UU_VERSION,"Nintendo Switch",
@@ -752,6 +784,7 @@ public:
             const char *codecNames[]={"视频编码","编码器信息","解码器"};const std::string codecValues[]={stats.codec,stats.encoder,stats.decoder};
             for(int i=0;i<3;++i){const int x=90+i*370;aligned(r,f.hint,codecNames[i],{x,510,340,26},label);aligned(r,f.small,codecValues[i],{x,538,340,34},ink);}
             add(875,130,315,60,"常驻网络信息",754,true,networkOverlay,"",Kind::Toggle);
+            add(550,130,315,60,"显示帧率",758,true,fpsOverlay,"",Kind::Toggle);
             add(930,579,260,48,"详细运行统计",56);
             }break;
         case Page::Stats:title="运行统计";
@@ -759,6 +792,7 @@ public:
             info(1,"解码耗时",formatMillis(stats.decodeMs));info(2,"初传缺口",formatPercent(stats.video.initialGapPercent));
             info(3,"NACK / RTX",std::to_string(stats.nackSent)+" / "+std::to_string(stats.rtxRecovered));
             info(4,"解码错误 / 丢帧",std::to_string(stats.decodeErrors)+" / "+std::to_string(stats.droppedFrames));
+            info(5,"SCTP RTT",stats.rttMs>=0?std::to_string(stats.rttMs)+" ms":"--");
             add(848,556,376,64,"解码耗时分析",856);break;
         case Page::DecodeProfile:title="解码耗时分析";{
 #ifndef UU_LEAN_STATS
@@ -940,7 +974,7 @@ public:
             }else {
                 const bool arrow=opensPage(b.action);const int left=asset?64:20;
                 const bool radio=page==Page::Quality?(b.action==40 || b.action==41):
-                    page==Page::Bitrate || page==Page::Resolution || page==Page::Codec || (page==Page::QualityPreset && b.action!=514) || page==Page::Playout || (page==Page::InputMode && (b.action==600 || b.action==601)) || page==Page::ControllerLegend || (page==Page::XboxLayout && (b.action==602 || b.action==603)) || (page==Page::Touch && b.action!=612) || (page==Page::Mouse && b.action>=620 && b.action<=623) || page==Page::Vibration || (page==Page::Audio && b.action!=630);
+                    page==Page::Bitrate || page==Page::Resolution || page==Page::Codec || (page==Page::QualityPreset && b.action!=514) || page==Page::Playout || (page==Page::InputMode && (b.action==600 || b.action==601)) || page==Page::ControllerLegend || (page==Page::XboxLayout && (b.action==602 || b.action==603)) || (page==Page::Touch && b.action!=612) || (page==Page::Mouse && b.action>=620 && b.action<=623) || (page==Page::Vibration && b.action>=780 && b.action<=783) || (page==Page::Audio && b.action!=630);
                 int right=(arrow||radio)?48:20,vw=0,vh=0;TTF_SizeUTF8(f.small,b.value.c_str(),&vw,&vh);vw=std::min(vw,140);
                 if(asset)image(r,asset,{b.box.x+20,b.box.y+(b.box.h-26)/2,26,26});
                 if(vw)aligned(r,f.small,b.value,{b.box.x+b.box.w-right-vw,b.box.y,vw,b.box.h},tint);

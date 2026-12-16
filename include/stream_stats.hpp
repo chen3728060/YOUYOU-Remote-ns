@@ -31,6 +31,7 @@ struct StreamStatsSnapshot {
     uint64_t skipDue = 0, skipBound = 0;
     int selectedLateMs = 0;
     int rttMs = -1;            // SCTP/DTLS round trip over the same UDP path
+    int iceRttMs = -1;         // STUN round trip of the selected ICE candidate pair
     std::string transport = "—";
     std::string localEndpoint = "—", remoteEndpoint = "—";
     double presentFps = -1;

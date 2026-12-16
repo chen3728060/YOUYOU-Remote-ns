@@ -2350,9 +2350,9 @@ void Client::beginPeer(const Json &result) {
                 const uint8_t *bytes=nullptr;size_t size=0;
                 if(auto *binary=std::get_if<rtc::binary>(&message)){bytes=reinterpret_cast<const uint8_t *>(binary->data());size=binary->size();}
                 else if(auto *text=std::get_if<std::string>(&message)){bytes=reinterpret_cast<const uint8_t *>(text->data());size=text->size();}
-                // Rumble is latest-value state; it bypasses the bounded event queue.
+                // Rumble has its own bounded state and bypasses the event queue.
                 if(controlData)
-                    if(const auto rumble=uu::vibration::parse(bytes,size)){uu::vibration::submit(*rumble);return;}
+                    if(const auto rumble=uu::vibration::parse(bytes,size)){uu::vibration::submit(*rumble,generation);return;}
                 const auto screens=parseScreenSources(bytes,size);
                 const auto settingSync=parseCaptureSettingSync(bytes,size);
                 const auto ack=acceptRpc?parseCaptureRpcAck(bytes,size):std::optional<CaptureRpcAck>{};
@@ -3112,7 +3112,7 @@ void Client::disconnect() {
         diagnostic(("pad-motion-backpressure deferred=" + std::to_string(padMotionDeferred_) +
                     " replaced=" + std::to_string(padMotionReplaced_)).c_str());
     padMotionDeferred_=padMotionReplaced_=0;
-    ++generation_;
+    uu::vibration::setPeerGeneration(++generation_);
     activeScreenId_=-1;
     iceState_ = rtc::PeerConnection::IceState::New;
     deadline_ = 0;
@@ -3547,7 +3547,11 @@ void Client::refreshStats(int64_t now) {
                 2*sizeof(PathQueryJob),[state=pathQueryState_](const PathQueryJob &job) {
                     PathQueryResult result;result.generation=job.generation;
                     const auto started=ControlStageTiming::nowUs();
-                    result.selected=job.peer->getSelectedCandidatePair(&result.local,&result.remote);
+                    const auto queryStartedMs=monotonicMs();
+                    int rttValidForMs=0;
+                    result.selected=job.peer->getSelectedCandidatePair(&result.local,&result.remote,
+                        &result.iceRttMs,&rttValidForMs);
+                    result.iceRttExpiresMs=queryStartedMs+rttValidForMs;
                     result.queryUs=ControlStageTiming::nowUs()-started;
                     result.completedMs=monotonicMs();
                     std::lock_guard lock(state->mutex);state->result=std::move(result);
@@ -3563,13 +3567,15 @@ void Client::refreshStats(int64_t now) {
     }
     const bool pathReady=peer_ && path.completedMs && path.generation==generation_;
     // Reused by normal route tracking and TURN failure validation; copying only.
-    auto selectedPair=[&](rtc::Candidate *local,rtc::Candidate *remote) {
+    auto selectedPair=[&](rtc::Candidate *local,rtc::Candidate *remote,int *iceRttMs=nullptr) {
         if(!pathReady || !path.selected)return false;
-        *local=path.local;*remote=path.remote;return true;
+        *local=path.local;*remote=path.remote;
+        if(iceRttMs && now<=path.iceRttExpiresMs)*iceRttMs=path.iceRttMs;
+        return true;
     };
 #else
-    auto selectedPair=[&](rtc::Candidate *local,rtc::Candidate *remote) {
-        UU_CONTROL_SCOPE(CandidatePair);return peer_->getSelectedCandidatePair(local,remote);
+    auto selectedPair=[&](rtc::Candidate *local,rtc::Candidate *remote,int *iceRttMs=nullptr) {
+        UU_CONTROL_SCOPE(CandidatePair);return peer_->getSelectedCandidatePair(local,remote,iceRttMs);
     };
 #endif
     if(!turnBridges_.empty() && peer_ && peer_->state()==rtc::PeerConnection::State::Connected) {
@@ -3608,7 +3614,8 @@ void Client::refreshStats(int64_t now) {
         }
         rtc::Candidate local, remote;
         bool selected=false;
-        {selected=selectedPair(&local,&remote);}
+        {selected=selectedPair(&local,&remote,&stats.iceRttMs);}
+        if(!selected)stats.iceRttMs=-1;
         if (selected) {
             const auto identity=candidateIdentity(remote);
             const bool matchedRemoteRelay=!identity.empty() && remoteRelayEndpoints_.count(identity)>0;
@@ -3631,7 +3638,8 @@ void Client::refreshStats(int64_t now) {
                     if(history.size()>=128) history.erase(history.begin());
                     history.push_back({{"time_ms",nowMs()},{"monotonic_ms",now},{"transport",stats.transport},{"local",stats.localEndpoint},
                         {"remote",stats.remoteEndpoint},{"matched_signaled_relay",matchedRemoteRelay},
-                        {"ice_state",int(peer_->iceState())},{"rtt_ms",stats.rttMs}});
+                        {"ice_state",int(peer_->iceState())},{"rtt_ms",stats.rttMs},
+                        {"ice_rtt_ms",stats.iceRttMs}});
                     saveIceDiagnostics();
                 }
                 recordIceCandidate("local","selected",local);recordIceCandidate("remote","selected",remote);

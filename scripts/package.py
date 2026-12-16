@@ -55,7 +55,7 @@ COMMON_NOTES = """UU Remote NS {version} — 面向 23.0.1 / 大气层(AMS) 1.12
 
 安装
 1. 确认设备已有可用的完整应用模式homebrew环境；本安装包不升级系统或大气层。
-2. 0.4beta 请全新安装：正常退出旧程序，将旧 switch/UURemote-ns 文件夹备份到电脑，
+2. 请全新安装：正常退出旧程序，将旧 switch/UURemote-ns 文件夹备份到电脑，
    再清空 SD 卡上该文件夹的全部内容。不要将旧配置、会话或其他旧文件复制回新目录。
 3. 将压缩包内的 switch 目录解压到 SD 卡根目录，得到：
    switch/UURemote-ns/UURemote-ns.nro

@@ -188,6 +188,8 @@ class Client {
         uint64_t generation=0;
         bool selected=false;
         rtc::Candidate local,remote;
+        int iceRttMs=-1;
+        int64_t iceRttExpiresMs=0;
         int64_t completedMs=0;
         uint64_t queryUs=0;
     };

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
@@ -14,14 +15,45 @@
 namespace uu::vibration {
 namespace {
 constexpr float kMaxAmplitude = .8f;
+constexpr int64_t kShortPulseMs = 30;
 
-std::array<std::atomic<uint32_t>,2> latestPacked{};
-std::array<std::atomic<int64_t>,2> latestAt{};
-std::atomic<uint32_t> sessionMessages{0};
-std::atomic<int64_t> sessionMaxIntervalMs{0};
+struct Input {
+    bool allowed = false;
+    Rumble latest, pending, pulse;
+    int64_t updatedAt = 0, pendingAt = 0, pulseUntil = 0;
+};
+std::mutex inputMutex;
+std::array<Input, 2> inputs{};
+uint64_t peerGeneration = 1;
+uint32_t sessionMessages = 0;
+int64_t sessionMaxIntervalMs = 0;
 std::atomic<int> strengthPercent{kDefaultStrength};
 std::atomic<int> holdMs{kDefaultHoldMs};
 std::atomic<bool> stopped{false};
+
+bool nonzero(Rumble rumble) {
+    return rumble.left != 0 || rumble.right != 0;
+}
+
+Rumble takeInput(int index, bool allowed, bool active, int64_t now, int hold) {
+    std::lock_guard lock(inputMutex);
+    auto &input = inputs[index];
+    if (!allowed) {
+        input = {};
+        return {};
+    }
+    input.allowed = true;
+    const Rumble latest = effective(input.latest, input.updatedAt, now, true, hold);
+    if (nonzero(latest)) {
+        input.pulseUntil = 0;
+    } else if (!active && !nonzero(input.latest) && input.pendingAt > 0 &&
+               now - input.pendingAt <= hold) {
+        input.pulse = input.pending;
+        input.pulseUntil = now + kShortPulseMs;
+    }
+    input.pendingAt = 0;
+    return now < input.pulseUntil ? input.pulse : latest;
+}
 
 int clampLevel(double value) {
     if (!std::isfinite(value)) return 0;
@@ -78,38 +110,80 @@ struct Output {
     uint32_t boundStyle = 0;
     uint32_t failedStyle = 0;
     int64_t retryAt = 0;
+    int64_t probeAt = 0;
+    int available = 0, sentTo = 0;
+    int left = -1, right = -1;
+    unsigned topology = 0;
     float sentLow = 0, sentHigh = 0;
     int64_t sentAt = 0;
-    bool active = false;
+    bool active = false, stopPending = false;
+
+    PreviewAvailability availability() const {
+        if (!count || !available) return PreviewAvailability::Unavailable;
+        return left >= 0 && right >= 0 ? PreviewAvailability::Separate : PreviewAvailability::Combined;
+    }
+
+    void probe(int64_t now) {
+        if (now < probeAt) return;
+        probeAt = now + kRefreshMs;
+        const int previous = available, previousLeft = left, previousRight = right;
+        available = 0;
+        left = right = -1;
+        for (int i = 0; i < count; ++i) {
+            bool mounted = true;
+            const bool mountKnown = R_SUCCEEDED(hidIsVibrationDeviceMounted(handles[i], &mounted));
+            if (mountKnown && !mounted) continue;
+            HidVibrationDeviceInfo info{};
+            const bool identified = R_SUCCEEDED(hidGetVibrationDeviceInfo(handles[i], &info));
+            if (!mountKnown && !identified) continue;
+            if (identified && info.type != HidVibrationDeviceType_LinearResonantActuator) continue;
+            available |= 1 << i;
+            if (identified && info.position == HidVibrationDevicePosition_Left) left = i;
+            if (identified && info.position == HidVibrationDevicePosition_Right) right = i;
+        }
+        if (available != previous || left != previousLeft || right != previousRight) {
+            ++topology;
+            stopPending |= active;
+        }
+    }
 
     bool send(float low, float high, int64_t now) {
-        if (!count) return false;
+        if (!count || !available) return false;
+        const bool separate = availability() == PreviewAvailability::Separate;
+        HidVibrationDeviceHandle targets[2];
         HidVibrationValue values[2];
-        for (int i = 0; i < count; ++i)
-            values[i] = HidVibrationValue{low, 160.f, high, 320.f};
-        if (R_FAILED(hidSendVibrationValues(handles, values, count))) {
+        int size = 0;
+        for (int i = 0; i < count; ++i) {
+            if (!(available & (1 << i))) continue;
+            targets[size] = handles[i];
+            values[size++] = {separate && i != left ? 0.f : low, 160.f,
+                              separate && i != right ? 0.f : high, 320.f};
+        }
+        if (R_FAILED(hidSendVibrationValues(targets, values, size))) {
             count = 0;
             boundStyle = 0;
             return false;
         }
         sentLow = low;
         sentHigh = high;
+        sentTo = available;
         sentAt = now;
         active = low > 0 || high > 0;
         return true;
     }
 
     void silence(int64_t now) {
-        if (active) send(0, 0, now);
-        active = false;
-        sentLow = sentHigh = 0;
+        if (active) stopPending = !send(0, 0, now);
     }
 
     bool bind(uint32_t styleSet, int64_t now, int index) {
         const auto binding = bindingFor(styleSet,index);
         if (!binding) return false;
         const uint32_t style = uint32_t(binding->style);
-        if (count && boundStyle == style) return true;
+        if (count && boundStyle == style) {
+            probe(now);
+            return true;
+        }
         if (failedStyle == style && now < retryAt) return false;
         silence(now);
         count = 0;
@@ -132,6 +206,8 @@ struct Output {
         }
         boundStyle = style;
         failedStyle = 0;
+        probeAt = now;
+        probe(now);
         char line[64];
         std::snprintf(line, sizeof line, "vibration-bind-style-%s-handles-%d", binding->name, count);
         diagnostic(line);
@@ -144,13 +220,69 @@ struct Output {
         const uint32_t previousStyle = boundStyle;
         if (!bind(styleSet, now,index)) return;
         const bool rebound = boundStyle != previousStyle;
-        if (!rebound && low == sentLow && high == sentHigh && (!wantOn || now - sentAt < kRefreshMs))
+        if (stopPending) {
+            silence(now);
+            if (stopPending && bind(styleSet, now,index)) silence(now);
+            if (stopPending || !wantOn) return;
+        }
+        if (!rebound && available == sentTo && low == sentLow && high == sentHigh &&
+            (!wantOn || now - sentAt < kRefreshMs))
             return;
-        if (!send(low, high, now) && bind(styleSet, now,index)) send(low, high, now);
+        if (send(low, high, now)) return;
+        if (bind(styleSet, now,index)) {
+            if (stopPending) silence(now);
+            if (!stopPending && (wantOn || active)) send(low, high, now);
+        }
+        if (!wantOn && active) stopPending = true;
+    }
+
+    void unbind(int64_t now) {
+        silence(now);
+        count = 0;
+        boundStyle = failedStyle = 0;
+        if (available) ++topology;
+        available = 0;
+        left = right = -1;
     }
 };
 
-std::array<Output,2> outputs;
+std::array<Output, 2> outputs;
+std::array<uint32_t, 2> previousStyles{};
+
+struct PreviewPattern {
+    Rumble rumble;
+    int on, gap, repeats;
+};
+constexpr PreviewPattern patterns[] = {
+    {{160, 0}, 180, 0, 1},
+    {{0, 160}, 180, 0, 1},
+    {{220, 50}, 350, 0, 1},
+    {{0, 90}, 220, 0, 1},
+    {{255, 180}, 60, 0, 1},
+    {{150, 100}, 70, 90, 3},
+};
+struct PlayingPreview {
+    Preview effect;
+    int64_t startedAt;
+    unsigned topology;
+};
+std::optional<PlayingPreview> preview;
+
+Rumble previewValue(int64_t now, const Output &output) {
+    if (!preview) return {};
+    if (preview->topology != output.topology || output.availability() == PreviewAvailability::Unavailable) {
+        preview.reset();
+        return {};
+    }
+    const auto &pattern = patterns[static_cast<int>(preview->effect)];
+    const int cycle = pattern.on + pattern.gap;
+    const int64_t elapsed = now - preview->startedAt;
+    if (elapsed >= cycle * pattern.repeats - pattern.gap) {
+        preview.reset();
+        return {};
+    }
+    return elapsed >= 0 && elapsed % cycle < pattern.on ? pattern.rumble : Rumble{};
+}
 #endif
 } // namespace
 
@@ -177,19 +309,35 @@ Rumble effective(Rumble latest, int64_t lastUpdateMs, int64_t nowMs, bool allowe
     return latest;
 }
 
-void submit(Rumble rumble) noexcept {
-    if (stopped.load(std::memory_order_relaxed)) return;
-    const int64_t now = monotonicMs();
-    latestPacked[rumble.index].store(uint32_t(std::clamp(rumble.left, 0, 255)) << 8 | uint32_t(std::clamp(rumble.right, 0, 255)),
-                       std::memory_order_relaxed);
-    const int64_t previous = latestAt[rumble.index].exchange(now, std::memory_order_acq_rel);
-    if (sessionMessages.fetch_add(1, std::memory_order_relaxed) == 0) diagnostic("vibration-first-message");
-    if (previous > 0) {
-        const int64_t interval = now - previous;
-        int64_t seen = sessionMaxIntervalMs.load(std::memory_order_relaxed);
-        while (interval > seen && !sessionMaxIntervalMs.compare_exchange_weak(seen, interval, std::memory_order_relaxed)) {
-        }
+void setPeerGeneration(uint64_t generation) noexcept {
+    std::lock_guard lock(inputMutex);
+    if (generation != peerGeneration) {
+        peerGeneration = generation;
+        inputs = {};
     }
+}
+
+void submit(Rumble rumble, uint64_t generation) noexcept {
+    if (rumble.index < 0 || rumble.index >= int(inputs.size())) return;
+    bool first;
+    {
+        std::lock_guard lock(inputMutex);
+        auto &input = inputs[rumble.index];
+        if (!input.allowed || generation != peerGeneration || stopped.load(std::memory_order_relaxed)) return;
+        const int64_t now = monotonicMs();
+        if (input.updatedAt > 0)
+            sessionMaxIntervalMs = std::max(sessionMaxIntervalMs, now - input.updatedAt);
+        rumble.left = std::clamp(rumble.left, 0, 255);
+        rumble.right = std::clamp(rumble.right, 0, 255);
+        input.latest = rumble;
+        input.updatedAt = now;
+        if (nonzero(rumble)) {
+            input.pending = rumble;
+            input.pendingAt = now;
+        }
+        first = sessionMessages++ == 0;
+    }
+    if (first) diagnostic("vibration-first-message");
 }
 
 void setStrength(int percent) noexcept {
@@ -204,36 +352,78 @@ void setHoldMs(int ms) noexcept {
     holdMs.store(std::clamp(ms, kMinHoldMs, kMaxHoldMs), std::memory_order_relaxed);
 }
 
-void tick(int64_t nowMs, uint32_t styleSet, bool allowed, int index) noexcept {
-    const uint32_t packed = latestPacked[index].load(std::memory_order_relaxed);
-    const Rumble latest{int(packed >> 8 & 0xff), int(packed & 0xff)};
-    const Rumble target = effective(latest, latestAt[index].load(std::memory_order_acquire), nowMs,
-                                    allowed && !stopped.load(std::memory_order_relaxed),
-                                    holdMs.load(std::memory_order_relaxed));
-    const int percent = strength();
+void startPreview(Preview effect, int64_t nowMs) noexcept {
 #ifdef __SWITCH__
-    auto &output=outputs[index];
-    if(!styleSet){output.silence(nowMs);output.count=0;output.boundStyle=0;return;}
-    output.apply(styleSet, amplitude(target.left, percent), amplitude(target.right, percent), nowMs,index);
+    const auto availability = previewAvailability();
+    if (!strength() || availability == PreviewAvailability::Unavailable) return;
+    if ((effect == Preview::Left || effect == Preview::Right) &&
+        availability != PreviewAvailability::Separate) return;
+    preview = PlayingPreview{effect, nowMs, outputs[0].topology};
 #else
-    (void)styleSet;
-    (void)target;
-    (void)percent;
+    (void)effect;
+    (void)nowMs;
+#endif
+}
+
+PreviewAvailability previewAvailability() noexcept {
+#ifdef __SWITCH__
+    return outputs[0].availability();
+#else
+    return PreviewAvailability::Unavailable;
+#endif
+}
+
+void tick(int64_t nowMs, uint32_t styleSet, bool allowed, int index, bool previewAllowed) noexcept {
+    const int percent = strength();
+    const bool enabled = percent > 0 && !stopped.load(std::memory_order_relaxed);
+    const int hold = holdMs.load(std::memory_order_relaxed);
+#ifdef __SWITCH__
+    auto &output = outputs[index];
+    const bool changed = previousStyles[index] && previousStyles[index] != styleSet;
+    previousStyles[index] = styleSet;
+    if (index == 0 && (!previewAllowed || changed || !enabled)) preview.reset();
+    if (!styleSet) {
+        takeInput(index, false, false, nowMs, hold);
+        output.unbind(nowMs);
+        return;
+    }
+    if (changed) output.unbind(nowMs);
+    const bool localPreview = index == 0 && previewAllowed && enabled;
+    Rumble target = takeInput(index, allowed && enabled && !changed && !localPreview, output.active, nowMs, hold);
+    if (localPreview) {
+        output.bind(styleSet, nowMs, index);
+        target = previewValue(nowMs, output);
+    }
+    output.apply(styleSet, amplitude(target.left, percent), amplitude(target.right, percent), nowMs, index);
+#else
+    (void)previewAllowed;
+    takeInput(index, allowed && enabled && styleSet, false, nowMs, hold);
 #endif
 }
 
 void stop() noexcept {
+    {
+        std::lock_guard lock(inputMutex);
+        inputs = {};
+    }
 #ifdef __SWITCH__
-    for(auto &output:outputs)output.silence(monotonicMs());
+    preview.reset();
+    const int64_t now = monotonicMs();
+    for (auto &output : outputs) output.silence(now);
 #endif
 }
 
 void endSession() noexcept {
     stop();
-    const uint32_t messages = sessionMessages.exchange(0, std::memory_order_relaxed);
-    const int64_t maxInterval = sessionMaxIntervalMs.exchange(0, std::memory_order_relaxed);
-    for(auto &value:latestAt)value.store(0,std::memory_order_release);
-    for(auto &value:latestPacked)value.store(0,std::memory_order_relaxed);
+    uint32_t messages;
+    int64_t maxInterval;
+    {
+        std::lock_guard lock(inputMutex);
+        messages = sessionMessages;
+        maxInterval = sessionMaxIntervalMs;
+        sessionMessages = 0;
+        sessionMaxIntervalMs = 0;
+    }
     if (!messages) return;
     char line[96];
     std::snprintf(line, sizeof line, "vibration-session-messages-%u-max-interval-ms-%lld", unsigned(messages),

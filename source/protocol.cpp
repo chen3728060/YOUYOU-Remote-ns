@@ -150,11 +150,10 @@ Bytes connectOptions(int w, int h, int fps, int quality, int customMbps, bool he
     integer(capture, 1, fps == 30 ? 1 : 2);
     integer(capture, 2, quality);
     integer(capture, 3, 1);
-    // Preserve the computer's current desktop. Session codec capabilities and
-    // DecoderCap still bound the requested stream workload independently.
-    integer(capture, 4, 3); // ChooseType_FOLLOW_REMOTE
+    // Match 0.3.74: select the host desktop resolution as well as the stream size.
+    integer(capture, 4, 4); // ChooseType_RESOLUTION
     message(capture, 5, resolution); // client display capability
-    // No choose_resolution: it requests a host desktop resolution selection.
+    message(capture, 6, resolution); // choose_resolution
     // Keep the host from entering automatic frame-quality mode, and pin the
     // frame counter to the requested cadence from the first capture.
     integer(capture, 10, 0);

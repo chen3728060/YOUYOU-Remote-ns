@@ -68,12 +68,12 @@ int main() {
         uu::vibration::setStrength(60);
         require(uu::vibration::strength() == 60, "strength stored");
 
-        uu::vibration::submit({10, 20});
+        uu::vibration::submit({10, 20}, 1);
         uu::vibration::tick(0, 0, true);
         uu::vibration::stop();
         uu::vibration::endSession();
         uu::vibration::shutdown();
-        uu::vibration::submit({10, 20});
+        uu::vibration::submit({10, 20}, 1);
 
         std::cout << "PASS: vibration parse/clamp/reject, amplitude scale, watchdog/gate, strength\n";
         return 0;

@@ -10,6 +10,9 @@
 #include <mutex>
 #include <rtc/rtc.hpp>
 #include <thread>
+#ifdef UU_TEST_ICE_RTT
+extern "C" int test_ice_rtt_tracking();
+#endif
 #ifdef UU_TEST_NO_DETACH
 #include <atomic>
 #include <cerrno>
@@ -21,7 +24,7 @@ extern "C" int __wrap_pthread_detach(pthread_t) {
 }
 #endif
 
-int loopback() {
+int loopback([[maybe_unused]] bool verifyRefresh) {
     std::mutex mutex;
     std::condition_variable cv;
     bool input = false, picture = false, audio = false;
@@ -35,6 +38,12 @@ int loopback() {
         config.disableAutoNegotiation = true;
         auto controller = std::make_shared<rtc::PeerConnection>(config);
         auto host = std::make_shared<rtc::PeerConnection>(config);
+#ifdef UU_TEST_ICE_RTT
+        int iceRttMs = 123, rttValidForMs = 123;
+        if (controller->getSelectedCandidatePair(nullptr, nullptr, &iceRttMs, &rttValidForMs) ||
+            iceRttMs != -1 || rttValidForMs != 0)
+            return 1;
+#endif
         std::weak_ptr<rtc::PeerConnection> weakController = controller, weakHost = host;
         std::deque<rtc::Candidate> earlyCandidates, earlyAnswerCandidates;
         controller->onLocalDescription([weakHost, &earlyCandidates](rtc::Description sdp) {
@@ -211,6 +220,41 @@ int loopback() {
                 }
             }
         }
+#ifdef UU_TEST_ICE_RTT
+        if (result == 0) {
+            using Clock = std::chrono::steady_clock;
+            rtc::Candidate local, remote;
+            auto sampleExpiry = [&] {
+                const auto now = Clock::now();
+                if (!controller->getSelectedCandidatePair(&local, &remote, &iceRttMs, &rttValidForMs) ||
+                    iceRttMs < 0 || rttValidForMs <= 0 || !local.address() || !remote.address())
+                    return Clock::time_point{};
+                return now + std::chrono::milliseconds(rttValidForMs);
+            };
+            const auto deadline = Clock::now() + std::chrono::seconds(7);
+            auto firstExpiry = sampleExpiry();
+            while (firstExpiry == Clock::time_point{} && Clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                firstExpiry = sampleExpiry();
+            }
+            if (firstExpiry == Clock::time_point{}) {
+                std::cerr << "No measured ICE RTT on the connected candidate pair\n";
+                result = 1;
+            }
+#ifdef UU_TEST_ICE_RTT_REFRESH
+            if (result == 0 && verifyRefresh) {
+                const auto refreshDeadline = Clock::now() + std::chrono::seconds(8);
+                const auto nextExpiry = firstExpiry + std::chrono::seconds(1);
+                while (sampleExpiry() < nextExpiry && Clock::now() < refreshDeadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                if (sampleExpiry() < nextExpiry) {
+                    std::cerr << "No fresh ICE RTT from the existing consent checks\n";
+                    result = 1;
+                }
+            }
+#endif
+        }
+#endif
         controller->resetCallbacks();
         host->resetCallbacks();
         receiver->resetCallbacks();
@@ -223,6 +267,13 @@ int loopback() {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (controller->state() != rtc::PeerConnection::State::Closed || !controller->remoteDescription())
             result = 1;
+#ifdef UU_TEST_ICE_RTT
+        iceRttMs = 123;
+        rttValidForMs = 123;
+        if (controller->getSelectedCandidatePair(nullptr, nullptr, &iceRttMs, &rttValidForMs) ||
+            iceRttMs != -1 || rttValidForMs != 0)
+            result = 1;
+#endif
         // A closed peer retains SDP but releases ICE. Late signaling must neither
         // call into that missing transport nor keep stale queued candidates.
         earlyAnswerCandidates.emplace_back("candidate:late 1 UDP 2122260223 127.0.0.1 9 typ host", "0");
@@ -255,6 +306,12 @@ int loopback() {
 }
 
 int main() {
+#ifdef UU_TEST_ICE_RTT
+    if (const int check = test_ice_rtt_tracking()) {
+        std::cerr << "ICE RTT tracking failed at check " << check << '\n';
+        return 1;
+    }
+#endif
 #ifdef UU_TEST_NO_DETACH
     // Prove the runtime models Horizon before exercising the library paths.
     std::thread probe([] {});
@@ -271,7 +328,7 @@ int main() {
     detachCalls = 0;
 #endif
     for (int cycle = 0; cycle < 3; ++cycle)
-        if (loopback())
+        if (loopback(cycle == 0))
             return 1;
     return 0;
 }

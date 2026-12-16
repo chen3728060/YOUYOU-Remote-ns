@@ -67,6 +67,9 @@ struct Harness {
 };
 struct UI {
     std::optional<int> lastPrivacyMode;
+    bool fpsOverlay=false;
+    int preferenceSaves=0;
+    void save(){++preferenceSaves;}
     struct Calls {std::vector<Json> values;void command(const char*,Json data){values.push_back(data);}} client;
     void action(int a,const Snapshot&s){switch(a){
 '''+action+r'''
@@ -151,6 +154,9 @@ int main(){
     s.privacyPending=true;ui.action(755,s);
     s.privacyPending=false;s.textChannelReady=false;ui.action(755,s);
     s.textChannelReady=true;s.streaming=false;ui.action(756,s);
+    assert(ui.client.values.size()==count);
+    ui.action(758,s);assert(ui.fpsOverlay && ui.preferenceSaves==1);
+    ui.action(758,s);assert(!ui.fpsOverlay && ui.preferenceSaves==2);
     assert(ui.client.values.size()==count);
     Harness cursor;
     cursor.state_.streaming=true;

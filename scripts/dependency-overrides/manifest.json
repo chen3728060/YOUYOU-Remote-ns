@@ -45,7 +45,10 @@
     "dependency": "libdatachannel",
     "path": "src/impl/icetransport.cpp",
     "upstream_sha256": "188e80af004d813aaecec66470e886794acf552728535f3148c5a6fc3ffb79ae",
-    "sha256": "39be742e691891d04d5b04b761de51f6452e6dbd2f9d22233f119f55afc29d3b"
+    "sha256": "3cdef423382f104c7b8c745d9a0fcc47e3600291edd3048bbf19ed68f6206400",
+    "previous_sha256": [
+      "39be742e691891d04d5b04b761de51f6452e6dbd2f9d22233f119f55afc29d3b"
+    ]
   },
   {
     "dependency": "libdatachannel",
@@ -129,13 +132,19 @@
     "dependency": "libjuice",
     "path": "deps/libjuice/src/agent.c",
     "upstream_sha256": "04d59845ec2fdbc7a9f19043a294a2f554a841a3ab226bdd7db8fc64a5dece5e",
-    "sha256": "7c17337e1bb66bf6e7354d15f68efea99cfaea154ae5744709912b2cad017dd2"
+    "sha256": "aebdad71fc27f9e4327d7398986dd735cd99a8e9de6710fdce6177a12256974a",
+    "previous_sha256": [
+      "7c17337e1bb66bf6e7354d15f68efea99cfaea154ae5744709912b2cad017dd2"
+    ]
   },
   {
     "dependency": "libjuice",
     "path": "deps/libjuice/src/agent.h",
     "upstream_sha256": "9d729bbf5fd7088984aaafe81cbe974f8c85ba685aec193a9bc86fb3c4ec2284",
-    "sha256": "66387f649b79a3ea257685ac1a0e37a2bdb9288e4845b06e1e68e33e7475a3c7"
+    "sha256": "7cc230a3108e3b7e1a3749f2f19ff2e691d6cfdcc22b842a865ede507a7e4ab6",
+    "previous_sha256": [
+      "66387f649b79a3ea257685ac1a0e37a2bdb9288e4845b06e1e68e33e7475a3c7"
+    ]
   },
   {
     "dependency": "libjuice",
@@ -208,5 +217,35 @@
     "path": "deps/libjuice/src/udp.h",
     "upstream_sha256": "fc2ac4c7c620c5f733ad2c34218838a2983bd68b5b9f7801ad0d3733c5d087c9",
     "sha256": "418dbd781d16c0dd79c90f5b7d24472ab08f7f19fa3298efe6cec830d0c437de"
+  },
+  {
+    "dependency": "libjuice",
+    "path": "deps/libjuice/include/juice/juice.h",
+    "upstream_sha256": "92733bfd54e8f291cf95f3b9e2b68b0da81b44bcf91a00fee6ca0faf64500504",
+    "sha256": "21bfb9445ca27e65d1c8ae16c5c6816d99ae2477d6b1268106ef4eb7c82d5731"
+  },
+  {
+    "dependency": "libjuice",
+    "path": "deps/libjuice/src/juice.c",
+    "upstream_sha256": "d2f4dd50bc6f7ad7d1d4c766924c38c985c4095b5cf170032542ebc4c5d60135",
+    "sha256": "843ea1180a86f57f937f19cae7e4e2611e7fbabd86d862b96c06755081a42cc6"
+  },
+  {
+    "dependency": "libdatachannel",
+    "path": "include/rtc/peerconnection.hpp",
+    "upstream_sha256": "a0705ab92ba24b4083c42d466d62d2145a04eb6f75f971d6e9347ad06dfa0f38",
+    "sha256": "29e7703b9e778ce11ba39cf7fcaf8743e53340f6fa8c4c2efeec1c4dc8f68c53"
+  },
+  {
+    "dependency": "libdatachannel",
+    "path": "src/peerconnection.cpp",
+    "upstream_sha256": "67f18f3fae5eb291b2ba515b491a56347d3bfb82cee849d0b7f117a50aa707d3",
+    "sha256": "e062e3b12fa5f6ded739cc5732aefc5c666c38236bc98e68985bb607c5a92c22"
+  },
+  {
+    "dependency": "libdatachannel",
+    "path": "src/impl/icetransport.hpp",
+    "upstream_sha256": "39f9fec6c9e80403f2707ffb72e7da634117c44248aad7c52e8ff5e27592eea0",
+    "sha256": "ec8ba70a388f34e4f16d3ab91e9f049fa7a48698c36d1bc19d6e69163b4c2c0d"
   }
 ]

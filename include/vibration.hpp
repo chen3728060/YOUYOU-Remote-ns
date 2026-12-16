@@ -14,6 +14,9 @@ struct Rumble {
     bool operator!=(const Rumble &other) const { return !(*this == other); }
 };
 
+enum class Preview { Left, Right, Heavy, Light, Burst, Pulse };
+enum class PreviewAvailability { Unavailable, Combined, Separate };
+
 constexpr int kDefaultStrength = 60;
 constexpr int kDefaultHoldMs = 300;
 constexpr int kMinHoldMs = 100, kMaxHoldMs = 2000;
@@ -26,13 +29,18 @@ float amplitude(int level, int strength) noexcept;
 // Motor levels to output now: zero when gated or when the host stopped refreshing.
 Rumble effective(Rumble latest, int64_t lastUpdateMs, int64_t nowMs, bool allowed, int holdMs) noexcept;
 
-void submit(Rumble rumble) noexcept;
+// The RTC callback submits with its captured connection generation.
+void setPeerGeneration(uint64_t generation) noexcept;
+void submit(Rumble rumble, uint64_t generation) noexcept;
 void setStrength(int percent) noexcept;
 int strength() noexcept;
 void setHoldMs(int ms) noexcept;
-// styleSet is padGetStyleSet() of the main PadState.
-void tick(int64_t nowMs, uint32_t styleSet, bool allowed, int index=0) noexcept;
-// Silences the motors now; later ticks may resume output.
+// Only player 0 can play a preview. Preview requests and ticks run on the main thread.
+void startPreview(Preview effect, int64_t nowMs) noexcept;
+PreviewAvailability previewAvailability() noexcept;
+void tick(int64_t nowMs, uint32_t styleSet, bool allowed, int index=0,
+          bool previewAllowed=false) noexcept;
+// Clears queued input and silences the motors, retaining failed stops for retry.
 void stop() noexcept;
 // Logs the session summary and clears the last host value.
 void endSession() noexcept;

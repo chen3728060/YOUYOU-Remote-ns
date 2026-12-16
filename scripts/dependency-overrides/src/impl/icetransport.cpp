@@ -266,11 +266,12 @@ optional<string> IceTransport::getRemoteAddress() const {
 	return nullopt;
 }
 
-bool IceTransport::getSelectedCandidatePair(Candidate *local, Candidate *remote) {
+bool IceTransport::getSelectedCandidatePair(Candidate *local, Candidate *remote, int *rttMs,
+                                            int *rttValidForMs) {
 	char sdpLocal[JUICE_MAX_CANDIDATE_SDP_STRING_LEN];
 	char sdpRemote[JUICE_MAX_CANDIDATE_SDP_STRING_LEN];
-	if (juice_get_selected_candidates(mAgent.get(), sdpLocal, JUICE_MAX_CANDIDATE_SDP_STRING_LEN,
-	                                  sdpRemote, JUICE_MAX_CANDIDATE_SDP_STRING_LEN) == 0) {
+	if (juice_get_selected_candidates_with_rtt(mAgent.get(), sdpLocal, sizeof(sdpLocal), sdpRemote,
+	                                           sizeof(sdpRemote), rttMs, rttValidForMs) == 0) {
 		if (local) {
 			*local = Candidate(sdpLocal, mMid);
 			local->resolve(Candidate::ResolveMode::Simple);
@@ -939,7 +940,7 @@ void IceTransport::LogCallback(const gchar * /*logDomain*/, GLogLevelFlags logLe
 	PLOG(severity) << "nice: " << message;
 }
 
-bool IceTransport::getSelectedCandidatePair(Candidate *local, Candidate *remote) {
+bool IceTransport::getSelectedCandidatePair(Candidate *local, Candidate *remote, int *, int *) {
 	NiceCandidate *niceLocal, *niceRemote;
 	if (!nice_agent_get_selected_pair(mNiceAgent.get(), mStreamId, 1, &niceLocal, &niceRemote))
 		return false;

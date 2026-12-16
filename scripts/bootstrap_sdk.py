@@ -8,9 +8,7 @@ import tarfile
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-def install(package):
-    cache = ROOT/'.tools/cache'
-    cache.mkdir(parents=True, exist_ok=True)
+def cached_archive(package, cache):
     filename = package['url'].split('/')[-1].split('?')[0]
     path = cache/filename
     if not path.exists():
@@ -18,11 +16,7 @@ def install(package):
         path.write_bytes(urllib.request.urlopen(request, timeout=180).read())
     if hashlib.sha256(path.read_bytes()).hexdigest() != package['sha256']:
         raise ValueError('SDK SHA256 mismatch: '+package['name'])
-    target = ROOT/'.tools/sdk'
-    target.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(path, 'r:*') as archive:
-        archive.extractall(target, filter='data')
-    print('SDK:', package['name'], package['version'], flush=True)
+    return path
 
 if __name__ == '__main__':
     if sys.version_info < (3,14):
@@ -30,6 +24,15 @@ if __name__ == '__main__':
     if sys.platform != 'win32':
         raise SystemExit('This lock is for Windows. On Linux/macOS use the official devkitPro packages.')
     packages = json.loads((ROOT/'scripts/sdk-windows.lock.json').read_text())
+    cache = ROOT/'.tools/cache'
+    cache.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(install, packages))
+        archives = list(pool.map(lambda package: cached_archive(package, cache), packages))
+    # Upstream 0f4efec: shared directories must not be extracted concurrently on Windows.
+    target = ROOT/'.tools/sdk'
+    target.mkdir(parents=True, exist_ok=True)
+    for package, path in zip(packages, archives, strict=True):
+        with tarfile.open(path, 'r:*') as archive:
+            archive.extractall(target, filter='data')
+        print('SDK:', package['name'], package['version'], flush=True)
     print('Set DEVKITPRO to',ROOT/'.tools/sdk/opt/devkitpro')

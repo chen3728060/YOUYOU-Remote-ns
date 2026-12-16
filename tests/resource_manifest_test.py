@@ -33,7 +33,8 @@ def build_fixture(base):
     private = base / "private"
     private.mkdir()
     for name in rm.PRIVATE_UI:
-        (private / name).write_bytes(b"fixture-" + name.encode())
+        w, h = rm.UI_SIZES[name]
+        (private / name).write_bytes(bytes(w * h * 4))
     romfs = base / "romfs"
     ui = romfs / "ui-tv"
     ui.mkdir(parents=True)
@@ -70,6 +71,14 @@ def main():
         root, private, romfs, ui = build_fixture(base)
         expect("FULL", root, private, romfs, True)
         expect("FALLBACK", root, private, romfs, False)  # full 22 not a fallback set
+
+        # Source and packed bytes can match but still have the wrong dimensions.
+        for name in rm.PRIVATE_UI:
+            source = private / name
+            original = source.read_bytes()
+            source.write_bytes(original + b"x")
+            expect("FULL", root, private, romfs, False)
+            source.write_bytes(original)
 
         # Remove every required source item, not just one per category.
         for name in rm.PRIVATE_UI:
